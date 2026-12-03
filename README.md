@@ -4,6 +4,12 @@ A small Windows app that reads on-screen text. Draw a region, and the text shows
 
 OCR uses the Snipping Tool engine already installed with Windows 11 (`oneocr.dll`). If that engine cannot load, the app falls back to Windows OCR.
 
+## Download
+
+Windows builds are attached to [Releases](https://github.com/madebylisk/lisktranslate/releases). Download `LiskTranslate-windows.zip`, unzip it, and run `LiskTranslate.exe`. No Python install.
+
+Snipping Tool needs to be installed. The offline dictionary downloads the first time a word is looked up.
+
 ## Run
 
 ```powershell
@@ -17,7 +23,7 @@ lisktranslate
 
 - Right-click a box, or use **Remove**, to delete a region. **Remove** still works when the frames are hidden.
 - **Bind window** then click the game. The boxes follow that window. Click **Unbind** to stop. Esc cancels the click.
-- **Save** keeps the current boxes under a name. Pick a name from **Layout** to switch games. **Delete** removes that saved layout and leaves the boxes where they are.
+- **New** clears the boxes and starts a layout that is not saved yet. The layout you had open stays as it was. **Save** keeps the current boxes under a name. Pick a name from **Layout** to switch games. **Delete** removes that saved layout and leaves the boxes where they are.
 - **Pause** stops recognition.
 - **Furigana** shows kana above kanji. The text in the window can be selected.
 - **Click through** lets the mouse reach the game. **Hide frames** does that and hides the boxes. Turn them off from this window.
@@ -26,3 +32,17 @@ lisktranslate
 Regions are saved in `%APPDATA%\lisktranslate\config.json`. The OCR files are copied once to `%LOCALAPPDATA%\lisktranslate\oneocr`.
 
 The Windows OCR fallback needs the Japanese OCR language pack. OneOCR does not.
+
+## Build the Windows zip
+
+With the virtualenv from **Run** already installed:
+
+```powershell
+.\scripts\build.ps1
+```
+
+That writes `dist\LiskTranslate-windows.zip`. Publish it with:
+
+```powershell
+gh release create v0.1.0 dist/LiskTranslate-windows.zip --title "v0.1.0" --notes "Windows build."
+```

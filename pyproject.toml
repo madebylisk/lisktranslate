@@ -15,6 +15,9 @@ dependencies = [
     "jamdict>=0.1a11",
 ]
 
+[project.optional-dependencies]
+package = ["pyinstaller>=6.11"]
+
 [project.scripts]
 lisktranslate = "lisktranslate.__main__:main"
 
