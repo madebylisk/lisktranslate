@@ -240,6 +240,7 @@ class MainWindow(QMainWindow):
         self._layout_name = str(self._saved.get("layout") or "")
         if self._layout_name not in self._layouts:
             self._layout_name = ""
+        self._layout_draft = bool(self._saved.get("layout_draft")) and not self._layout_name
         self.furigana = self._load_furigana()
         self._build()
         self._restore()
@@ -298,6 +299,9 @@ class MainWindow(QMainWindow):
         self.layout_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.layout_box.setToolTip("Switch between saved region layouts")
         self.layout_box.activated.connect(self._on_layout_picked)
+        self.new_layout_button = QPushButton("New")
+        self.new_layout_button.setToolTip("Start a blank layout. The saved one stays as it is.")
+        self.new_layout_button.clicked.connect(self._new_layout)
         self.save_layout_button = QPushButton("Save")
         self.save_layout_button.setToolTip("Save these regions under a name")
         self.save_layout_button.clicked.connect(self._save_layout_as)
@@ -305,6 +309,7 @@ class MainWindow(QMainWindow):
         self.delete_layout_button.setToolTip("Delete the selected layout")
         self.delete_layout_button.clicked.connect(self._delete_layout)
         layouts.addWidget(self.layout_box, 1)
+        layouts.addWidget(self.new_layout_button)
         layouts.addWidget(self.save_layout_button)
         layouts.addWidget(self.delete_layout_button)
         layout.addLayout(layouts)
@@ -513,6 +518,10 @@ class MainWindow(QMainWindow):
         name = self.layout_box.itemText(index)
         if not name or name not in self._layouts:
             return
+        if self._layout_draft:
+            if not self._leave_draft():
+                self._select_layout("")
+                return
         if name == self._layout_name and not self._layout_dirty():
             return
         if self._layout_dirty():
@@ -550,10 +559,62 @@ class MainWindow(QMainWindow):
                 return
         self._store_layout(name)
         self._fill_layouts()
+        self._set_status()
+
+    def _new_layout(self) -> None:
+        if self._layout_draft:
+            if not self._leave_draft():
+                return
+        elif self._layout_dirty():
+            answer = QMessageBox.question(
+                self,
+                "Save layout",
+                f'Save changes to "{self._layout_name}"?',
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel,
+            )
+            if answer == QMessageBox.StandardButton.Cancel:
+                return
+            if answer == QMessageBox.StandardButton.Yes:
+                self._store_layout(self._layout_name)
+                self._fill_layouts()
+        self._start_blank_layout()
+
+    def _leave_draft(self) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Save layout",
+            "Save this new layout?",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No
+            | QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Cancel:
+            return False
+        if answer == QMessageBox.StandardButton.No:
+            self._layout_draft = False
+            return True
+        self._save_layout_as()
+        return not self._layout_draft
+
+    def _start_blank_layout(self) -> None:
+        if self._picking:
+            self._stop_pick()
+        self._clear_regions()
+        self.bound_hwnd = 0
+        self.bound_title = ""
+        self.bind_button.setText("Bind window")
+        self._layout_name = ""
+        self._layout_draft = True
+        self._select_layout("")
+        self._add_default_region()
+        self._set_status()
 
     def _store_layout(self, name: str) -> None:
         self._layouts[name] = self._layout_record()
         self._layout_name = name
+        self._layout_draft = False
         self.delete_layout_button.setEnabled(True)
         self._save()
 
@@ -586,6 +647,7 @@ class MainWindow(QMainWindow):
                 rel,
             )
         self._layout_name = name
+        self._layout_draft = False
         self._select_layout(name)
         title = record.get("bound_title") or ""
         if title:
@@ -1041,6 +1103,8 @@ class MainWindow(QMainWindow):
             parts.append(title)
         else:
             parts.append("not bound")
+        if self._layout_draft:
+            parts.append("new layout")
         if self.pause_button.isChecked():
             parts.append("paused")
         self.status.setText("  ·  ".join(parts))
@@ -1096,6 +1160,7 @@ class MainWindow(QMainWindow):
             "text_size": text_style(self.text_size_box.currentData()).name,
             "bound_title": self.bound_title,
             "layout": self._layout_name,
+            "layout_draft": self._layout_draft,
             "layouts": self._layouts,
             "window": {
                 "x": geometry.x(),
