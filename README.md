@@ -2,6 +2,16 @@
 
 A small Windows app that reads on-screen text. Draw a region, and the text shows up with furigana. It does not run LunaTranslator.
 
+When the line changes, the region reads it again.
+
+![A region drawn over Japanese dialogue. LiskTranslate shows that line with furigana and an English translation.](docs/reading.gif)
+
+The dictionary lists the words in that line. History keeps the lines from this session.
+
+![The dictionary window listing 今日, 天気, 散歩, and 行く, each with a reading and a meaning.](docs/dictionary.png)
+
+![The history window with three lines from this session, furigana over the kanji and English under each line.](docs/history.png)
+
 OCR uses the Snipping Tool engine already installed with Windows 11 (`oneocr.dll`). If that engine cannot load, the app falls back to Windows OCR.
 
 ## Download

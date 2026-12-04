@@ -255,9 +255,16 @@ class DictionaryWindow(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        width = max(40, self.scroll.viewport().width() - 8)
+        width = self._text_width()
         for label in self._wrap_labels:
             label.setFixedWidth(width)
+
+    def _text_width(self) -> int:
+        viewport = self.scroll.viewport().width()
+        bar = self.scroll.verticalScrollBar()
+        if not bar.isVisible():
+            viewport -= bar.sizeHint().width()
+        return max(40, viewport - 8)
 
     def _emit_deck(self, text: str) -> None:
         if self.deck_box.currentIndex() < 0:
@@ -286,7 +293,7 @@ class DictionaryWindow(QWidget):
 
     def _render(self, page: DictionaryPage) -> None:
         self._clear()
-        width = max(40, self.scroll.viewport().width() - 8)
+        width = self._text_width()
         if page.words:
             self.sections.addWidget(self._heading("Words"))
             for word in page.words:
@@ -340,6 +347,9 @@ class DictionaryWindow(QWidget):
         reading_label.setStyleSheet("color: #a7f3d0;")
         reading_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         reading_label.setWordWrap(True)
+        # Ignore the unwrapped width so a long reading stays in the row.
+        reading_label.setMinimumWidth(1)
+        reading_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         line.addWidget(head, 0, Qt.AlignmentFlag.AlignTop)
         line.addWidget(reading_label, 1, Qt.AlignmentFlag.AlignTop)
         if gloss is not None and self._linked:
@@ -352,7 +362,6 @@ class DictionaryWindow(QWidget):
         meaning.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         meaning.setFixedWidth(width)
         self._wrap_labels.append(meaning)
-        self._wrap_labels.append(reading_label)
         layout.addWidget(meaning)
         return block
 
