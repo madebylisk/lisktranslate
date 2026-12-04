@@ -45,7 +45,9 @@ if (Test-Path $pyside) {
 }
 
 $zip = Join-Path $root "dist\LiskTranslate-windows.zip"
-& $python -c @'
+# Write a file: Windows PowerShell 5.1 strips quotes from arguments to python -c.
+$zipScript = Join-Path $root "build\zip_dist.py"
+@'
 import sys
 import zipfile
 from pathlib import Path
@@ -59,5 +61,6 @@ with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=
         if path.is_file():
             archive.write(path, Path("LiskTranslate") / path.relative_to(root))
 print(dest)
-'@ (Join-Path $root "dist\LiskTranslate") $zip
+'@ | Set-Content -Path $zipScript -Encoding ascii
+& $python $zipScript (Join-Path $root "dist\LiskTranslate") $zip
 if ($LASTEXITCODE -ne 0) { throw "Could not zip the build." }
