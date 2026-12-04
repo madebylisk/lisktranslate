@@ -1,6 +1,6 @@
 import unittest
 
-from lisktranslate.dictionary import Dictionary, dictionary_ready, format_kanji, headword, pick_word
+from lisktranslate.dictionary import Dictionary, Passage, dictionary_ready, format_kanji, headword, pick_word
 from lisktranslate.furigana import Token
 
 
@@ -119,6 +119,33 @@ class DictionaryTests(unittest.TestCase):
         )
         self.assertEqual(page.words[0].reading, "きょう")
         self.assertEqual(page.words[1].meanings, "surname")
+        self.assertEqual([item.character for item in page.kanji], ["今", "日", "田", "中"])
+
+    def test_explain_keeps_the_first_sentence(self):
+        page = Dictionary(jam=_Jam()).explain(
+            [
+                Passage(
+                    "今日は晴れ。",
+                    "It is sunny.",
+                    (Token("今日", lemma="今日", pos="名詞", kana="きょう"),),
+                ),
+                Passage(
+                    "田中は今日来た。",
+                    "Tanaka came today.",
+                    (
+                        Token("田中", lemma="田中", pos="名詞", kana="たなか"),
+                        Token("今日", lemma="今日", pos="名詞", kana="きょう"),
+                    ),
+                ),
+            ]
+        )
+        today, name = page.words
+        self.assertEqual(today.written, "今日")
+        self.assertEqual(today.sentence, "今日は晴れ。")
+        self.assertEqual(today.translation, "It is sunny.")
+        self.assertEqual(name.written, "田中")
+        self.assertEqual(name.sentence, "田中は今日来た。")
+        self.assertEqual(name.translation, "Tanaka came today.")
         self.assertEqual([item.character for item in page.kanji], ["今", "日", "田", "中"])
 
     @unittest.skipUnless(dictionary_ready(), "offline dictionary is not installed")

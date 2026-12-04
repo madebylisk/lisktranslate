@@ -28,6 +28,7 @@ lisktranslate
 - **Furigana** shows kana above kanji. The text in the window can be selected.
 - **Click through** lets the mouse reach the game. **Hide frames** does that and hides the boxes. Turn them off from this window.
 - **History** opens a window of this session's lines, with furigana and the English under each line. Each region has its own tab. **Choose folder** saves that history by game, month, and day, one text file per region. Kanji in those files keep their readings, like 今日（きょう）.
+- **Dictionary** lists words from the recognized text. **Link Anki** connects to the Anki open on this computer. If AnkiConnect is not installed, in Anki choose Tools, Add-ons, Get Add-ons, paste `2055492159`, and restart Anki. It talks to AnkiConnect on port 8766. The add-on page is https://ankiweb.net/shared/info/2055492159. Pick a deck, then **Add** sends the word, its reading, the meaning, the sentence, and the English line.
 
 Regions are saved in `%APPDATA%\lisktranslate\config.json`. The OCR files are copied once to `%LOCALAPPDATA%\lisktranslate\oneocr`.
 

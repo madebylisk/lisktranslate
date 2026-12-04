@@ -1,6 +1,6 @@
 [project]
 name = "lisktranslate"
-version = "0.1.0"
+version = "0.2.0"
 description = "Standalone on-screen OCR with regions and furigana."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,4 +29,4 @@ build-backend = "setuptools.build_meta"
 include = ["lisktranslate*"]
 
 [tool.setuptools.package-data]
-lisktranslate = ["icon.png", "icon.ico"]
+lisktranslate = ["icon.png", "icon.ico", "anki.png"]

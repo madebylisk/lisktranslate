@@ -23,6 +23,17 @@ class WordGloss:
     written: str
     reading: str
     meanings: str
+    sentence: str = ""
+    translation: str = ""
+
+
+@dataclass(frozen=True)
+class Passage:
+    """One recognized line, the English for that line, and its tokens."""
+
+    sentence: str
+    translation: str
+    tokens: tuple
 
 
 @dataclass(frozen=True)
@@ -227,30 +238,49 @@ def format_kanji(char) -> KanjiGloss | None:
     return KanjiGloss(literal, readings, meanings)
 
 
+def _as_passages(source) -> list[Passage]:
+    items = list(source or [])
+    if not items:
+        return []
+    if isinstance(items[0], Passage):
+        return [item for item in items if isinstance(item, Passage)]
+    return [Passage("", "", tuple(items))]
+
+
 class Dictionary:
     def __init__(self, jam=None) -> None:
         self._jam = jam if jam is not None else _open_jam()
         self._words: dict[tuple[str, str], WordGloss | None] = {}
         self._kanji: dict[str, KanjiGloss | None] = {}
 
-    def explain(self, tokens) -> DictionaryPage:
+    def explain(self, source) -> DictionaryPage:
         words: list[WordGloss] = []
         seen: set[str] = set()
         characters: list[str] = []
         seen_kanji: set[str] = set()
-        for token in tokens:
-            surface = getattr(token, "surface", "") or ""
-            for ch in surface:
-                if has_kanji(ch) and ch not in seen_kanji:
-                    seen_kanji.add(ch)
-                    characters.append(ch)
-            query = headword(token)
-            if not query or query in seen:
-                continue
-            seen.add(query)
-            gloss = self._word(query, getattr(token, "kana", "") or "")
-            if gloss is not None:
-                words.append(gloss)
+        for passage in _as_passages(source):
+            for token in passage.tokens:
+                surface = getattr(token, "surface", "") or ""
+                for ch in surface:
+                    if has_kanji(ch) and ch not in seen_kanji:
+                        seen_kanji.add(ch)
+                        characters.append(ch)
+                query = headword(token)
+                if not query or query in seen:
+                    continue
+                seen.add(query)
+                gloss = self._word(query, getattr(token, "kana", "") or "")
+                if gloss is None:
+                    continue
+                words.append(
+                    WordGloss(
+                        gloss.written,
+                        gloss.reading,
+                        gloss.meanings,
+                        passage.sentence,
+                        passage.translation,
+                    )
+                )
         kanji = [item for item in (self._character(ch) for ch in characters) if item is not None]
         return DictionaryPage(tuple(words), tuple(kanji))
 

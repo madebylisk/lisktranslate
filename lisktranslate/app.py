@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from lisktranslate import config, win32
+from lisktranslate import anki, config, win32
 from lisktranslate.capture import (
     dip_rect_to_physical,
     grab_screen,
@@ -30,7 +30,7 @@ from lisktranslate.capture import (
     physical_rect_to_dip,
 )
 from lisktranslate.detect import FrameTracker
-from lisktranslate.dictionary import Dictionary, dictionary_ready
+from lisktranslate.dictionary import Dictionary, Passage, dictionary_ready
 from lisktranslate.dictionary_window import DictionaryWindow
 from lisktranslate.history_window import HistoryWindow
 from lisktranslate.history_log import HistoryLog
@@ -158,8 +158,8 @@ class _DictWorker(QThread):
         self._queue: queue.Queue = queue.Queue()
         self._dictionary: Dictionary | None = None
 
-    def submit(self, generation: int, tokens) -> None:
-        self._queue.put((generation, tokens))
+    def submit(self, generation: int, passages) -> None:
+        self._queue.put((generation, passages))
 
     def stop(self) -> None:
         self._queue.put(None)
@@ -193,7 +193,7 @@ class _DictWorker(QThread):
                     if newer is None:
                         return
                     job = newer
-                generation, tokens = job
+                generation, passages = job
                 if self._dictionary is None:
                     try:
                         if not dictionary_ready():
@@ -204,11 +204,72 @@ class _DictWorker(QThread):
                         self.status.emit(f"Dictionary unavailable. {exc}")
                         continue
                 try:
-                    self.page_ready.emit(generation, self._dictionary.explain(tokens))
+                    self.page_ready.emit(generation, self._dictionary.explain(passages))
                 except Exception as exc:
                     self.status.emit(f"Dictionary unavailable. {exc}")
         finally:
             self._shutdown()
+
+
+class _AnkiWorker(QThread):
+    decks_ready = Signal(object)
+    add_done = Signal(str, str, str, str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._queue: queue.Queue = queue.Queue()
+        self._stopping = False
+
+    def submit_decks(self) -> None:
+        self._queue.put(("decks",))
+
+    def submit_add(self, deck: str, gloss, tag: str) -> None:
+        self._queue.put(("add", deck, gloss, tag))
+
+    def stop(self) -> None:
+        self._stopping = True
+        self._queue.put(None)
+
+    def run(self) -> None:
+        while not self._stopping:
+            job = self._queue.get()
+            if job is None or self._stopping:
+                return
+            try:
+                self._dispatch(job)
+            except Exception as exc:
+                self._fail(job, str(exc))
+
+    def _dispatch(self, job) -> None:
+        if job[0] == "decks":
+            self._emit_decks()
+            return
+        if job[0] == "add":
+            _kind, deck, gloss, tag = job
+            self._emit_add(deck, gloss, tag)
+
+    def _emit_decks(self) -> None:
+        try:
+            self.decks_ready.emit(("ok", anki.deck_names()))
+        except anki.AnkiError as exc:
+            kind = "offline" if exc.offline else "error"
+            self.decks_ready.emit((kind, exc.detail if exc.offline else str(exc)))
+
+    def _emit_add(self, deck: str, gloss, tag: str) -> None:
+        try:
+            status = anki.add_word(deck, gloss, extra_tag=tag)
+        except anki.AnkiError as exc:
+            kind = "offline" if exc.offline else "error"
+            self.add_done.emit(deck, gloss.written, kind, exc.detail if exc.offline else str(exc))
+            return
+        self.add_done.emit(deck, gloss.written, status, "")
+
+    def _fail(self, job, message: str) -> None:
+        if job[0] == "add":
+            gloss = job[2]
+            self.add_done.emit(job[1], getattr(gloss, "written", ""), "error", message)
+            return
+        self.decks_ready.emit(("error", message))
 
 
 class MainWindow(QMainWindow):
@@ -229,6 +290,7 @@ class MainWindow(QMainWindow):
         self._closing = False
         self._ticks = 0
         self._dict_worker: _DictWorker | None = None
+        self._anki_worker: _AnkiWorker | None = None
         self._dict_generation = 0
         self._dict_signature: tuple | None = None
         self._dictionary_placed = False
@@ -373,7 +435,11 @@ class MainWindow(QMainWindow):
         self.text_size_box.currentIndexChanged.connect(self._on_text_size)
         layout.addWidget(self.panel, 1)
         self.dictionary = DictionaryWindow()
+        self.dictionary.set_saved_deck(str(self._saved.get("anki_deck") or ""))
         self.dictionary.closed.connect(self._on_dictionary_closed)
+        self.dictionary.add_requested.connect(self._on_anki_add)
+        self.dictionary.deck_changed.connect(self._on_anki_deck)
+        self.dictionary.decks_requested.connect(self._request_anki_decks)
         self.history = HistoryWindow()
         self.history.closed.connect(self._on_history_closed)
         self.history.folder_picked.connect(self._on_history_folder)
@@ -836,21 +902,28 @@ class MainWindow(QMainWindow):
             return
         self.dictionary.show_page(page)
 
-    def _refresh_dictionary(self, tokens) -> None:
+    def _refresh_dictionary(self, passages) -> None:
         if not self.dictionary_box.isChecked() or not self.dictionary.isVisible():
             return
         if self.furigana is None:
             self.dictionary.show_message("The tokenizer is unavailable.")
             return
         signature = tuple(
-            (token.surface, token.lemma, token.kana, token.pos)
-            for token in tokens
-            if token.surface and not token.break_line
+            (
+                passage.sentence,
+                passage.translation,
+                tuple(
+                    (token.surface, token.lemma, token.kana, token.pos)
+                    for token in passage.tokens
+                    if token.surface and not token.break_line
+                ),
+            )
+            for passage in passages
         )
         if signature == self._dict_signature:
             return
         self._dict_signature = signature
-        if not signature:
+        if not any(tokens for _sentence, _translation, tokens in signature):
             self.dictionary.show_message("Kanji from the recognized text show up here.")
             return
         self._ensure_dict_worker()
@@ -859,7 +932,68 @@ class MainWindow(QMainWindow):
             self.dictionary.show_message("Loading dictionary…")
         worker = self._dict_worker
         if worker is not None:
-            worker.submit(self._dict_generation, list(tokens))
+            worker.submit(self._dict_generation, list(passages))
+
+    def _request_anki_decks(self) -> None:
+        if self._closing:
+            return
+        self._ensure_anki_worker()
+        worker = self._anki_worker
+        if worker is not None:
+            worker.submit_decks()
+
+    def _ensure_anki_worker(self) -> None:
+        if self._anki_worker is not None:
+            return
+        self._anki_worker = _AnkiWorker()
+        self._anki_worker.decks_ready.connect(self._on_anki_decks_ready)
+        self._anki_worker.add_done.connect(self._on_anki_add_done)
+        self._anki_worker.start()
+
+    def _on_anki_deck(self, _name: str) -> None:
+        self._save()
+
+    def _on_anki_add(self, gloss) -> None:
+        deck = self.dictionary.current_deck()
+        if not deck:
+            self.dictionary.mark_failed("", gloss.written)
+            self.dictionary.set_status("Choose a deck.")
+            return
+        self._ensure_anki_worker()
+        worker = self._anki_worker
+        if worker is None:
+            self.dictionary.mark_failed(deck, gloss.written)
+            return
+        worker.submit_add(deck, gloss, anki.anki_tag(self._layout_name or self.bound_title))
+
+    def _on_anki_decks_ready(self, result) -> None:
+        if self._closing:
+            return
+        kind, payload = result
+        if kind == "ok":
+            self.dictionary.set_decks(list(payload))
+            return
+        if kind == "offline":
+            self.dictionary.show_guide(str(payload or ""))
+            return
+        self.dictionary.set_status(str(payload))
+
+    def _on_anki_add_done(self, deck: str, written: str, status: str, message: str) -> None:
+        if self._closing:
+            return
+        if status == "added":
+            self.dictionary.mark_done(deck, written, "Added")
+            self.dictionary.set_status("Added.")
+            return
+        if status == "duplicate":
+            self.dictionary.mark_done(deck, written, "Already in that deck.")
+            self.dictionary.set_status("Already in that deck.")
+            return
+        self.dictionary.mark_failed(deck, written)
+        if status == "offline":
+            self.dictionary.show_guide(message)
+            return
+        self.dictionary.set_status(message or "Anki could not add that word.")
 
     def _request_translations(self) -> None:
         batch = []
@@ -1116,7 +1250,7 @@ class MainWindow(QMainWindow):
         want_dictionary = self.dictionary_box.isChecked() and self.dictionary.isVisible()
         multiple = len(self.regions) > 1
         sections = []
-        collected = []
+        passages = []
         for region in self.regions:
             tracker = self.trackers[region.region_id]
             text = japanese_text(tracker.text.strip())
@@ -1126,7 +1260,8 @@ class MainWindow(QMainWindow):
             tokens = None
             if self.furigana is not None and (use_ruby or spacing or want_dictionary) and source.strip():
                 tokens = self.furigana.tokens(source, spacing=spacing)
-                collected.extend(tokens)
+                if want_dictionary:
+                    passages.append(Passage(source.strip(), tracker.english.strip(), tuple(tokens)))
             display = tokens if (use_ruby or spacing) else None
             if display is not None and not use_ruby:
                 for token in display:
@@ -1143,7 +1278,7 @@ class MainWindow(QMainWindow):
                 )
             )
         self.panel.show_sections(sections)
-        self._refresh_dictionary(collected)
+        self._refresh_dictionary(passages)
 
     def _save(self) -> None:
         geometry = self.geometry()
@@ -1155,6 +1290,7 @@ class MainWindow(QMainWindow):
             "click_through": self.click_box.isChecked(),
             "hide_frames": self.hide_box.isChecked(),
             "dictionary": self.dictionary_box.isChecked(),
+            "anki_deck": self.dictionary.current_deck(),
             "history": self.history_box.isChecked(),
             "history_dir": self._history_dir,
             "text_size": text_style(self.text_size_box.currentData()).name,
@@ -1197,6 +1333,9 @@ class MainWindow(QMainWindow):
         self._timer.stop()
         self._pick_timer.stop()
         self._save()
+        if self._anki_worker is not None:
+            self._anki_worker.stop()
+            self._anki_worker.wait(15000)
         for region in list(self.regions):
             region.close()
         self.dictionary.force_close()
